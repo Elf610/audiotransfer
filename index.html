@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Waveport — data over sound</title>
+<style>
+  :root{
+    --bg:#0B0F14;
+    --panel:#121821;
+    --panel-2:#161D27;
+    --line:#232C38;
+    --text:#E6EDF3;
+    --muted:#7C8896;
+    --accent:#5EEAD4;
+    --accent-dim:#2A6F66;
+    --warn:#FBBF24;
+    --err:#FF6B6B;
+    --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--sans); min-height:100vh;
+  }
+  .wrap{max-width:640px; margin:0 auto; padding:24px 18px 60px;}
+  header{margin-bottom:20px;}
+  .eyebrow{
+    font-family:var(--mono); font-size:11px; letter-spacing:.14em;
+    color:var(--accent); text-transform:uppercase; margin-bottom:6px;
+  }
+  h1{font-size:26px; margin:0 0 6px; font-weight:650; letter-spacing:-.01em;}
+  .sub{color:var(--muted); font-size:14px; line-height:1.5; margin:0;}
+
+  canvas#scope{
+    width:100%; height:96px; display:block; border-radius:10px;
+    background:var(--panel); border:1px solid var(--line); margin:18px 0;
+  }
+
+  .tabs{display:flex; gap:6px; margin-bottom:16px;}
+  .tab{
+    flex:1; padding:10px; text-align:center; border-radius:8px;
+    background:var(--panel); border:1px solid var(--line);
+    color:var(--muted); font-size:13px; font-weight:600; cursor:pointer;
+    font-family:var(--mono); letter-spacing:.03em;
+  }
+  .tab.active{background:var(--accent-dim); color:var(--accent); border-color:var(--accent-dim);}
+
+  .panel{
+    background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:18px; display:none;
+  }
+  .panel.active{display:block;}
+
+  label{display:block; font-size:12px; color:var(--muted); margin-bottom:6px; font-family:var(--mono);}
+  textarea{
+    width:100%; min-height:90px; background:var(--panel-2); border:1px solid var(--line);
+    border-radius:8px; color:var(--text); padding:10px; font-family:var(--sans); font-size:14px;
+    resize:vertical; margin-bottom:12px;
+  }
+  input[type=file], select{
+    width:100%; font-size:13px; color:var(--text); background:var(--panel-2);
+    border:1px solid var(--line); border-radius:8px; padding:9px; margin-bottom:12px;
+  }
+  .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap;}
+  button{
+    background:var(--accent); color:#04211C; border:none; border-radius:8px;
+    padding:11px 18px; font-weight:700; font-size:14px; cursor:pointer; font-family:var(--sans);
+  }
+  button.secondary{background:var(--panel-2); color:var(--text); border:1px solid var(--line);}
+  button:disabled{opacity:.4; cursor:not-allowed;}
+
+  .meta{font-family:var(--mono); font-size:12px; color:var(--muted); margin-top:10px;}
+  .bar{height:6px; background:var(--panel-2); border-radius:3px; overflow:hidden; margin-top:10px; border:1px solid var(--line);}
+  .bar > div{height:100%; width:0%; background:var(--accent); transition:width .1s linear;}
+
+  .log{
+    font-family:var(--mono); font-size:12px; color:var(--muted); background:var(--panel-2);
+    border:1px solid var(--line); border-radius:8px; padding:10px; margin-top:12px;
+    max-height:120px; overflow-y:auto; white-space:pre-wrap;
+  }
+  .log .ok{color:var(--accent);}
+  .log .warn{color:var(--warn);}
+  .log .err{color:var(--err);}
+
+  .result{
+    margin-top:14px; padding:12px; border-radius:8px; background:var(--panel-2);
+    border:1px solid var(--accent-dim); display:none;
+  }
+  .result.show{display:block;}
+  .result a{color:var(--accent);}
+  .result pre{white-space:pre-wrap; word-break:break-word; margin:0; font-size:13px; font-family:var(--sans);}
+
+  footer{margin-top:22px; color:var(--muted); font-size:12px; line-height:1.6;}
+  footer b{color:var(--text);}
+
+  .mic-modal{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.72);backdrop-filter:blur(6px)}
+  .mic-modal.show{display:flex}
+  .mic-card{width:min(440px,100%);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 20px 70px rgba(0,0,0,.45)}
+  .mic-card h2{margin:0 0 8px;font-size:20px}.mic-card p{color:var(--muted);font-size:13px;line-height:1.55;margin:0 0 16px}
+  .mic-status{font-family:var(--mono);font-size:12px;margin:10px 0 14px;padding:9px;border-radius:8px;background:var(--panel-2);border:1px solid var(--line)}
+  .mic-status.ok{color:var(--accent);border-color:var(--accent-dim)}.mic-status.err{color:var(--err)}
+
+</style>
+</head>
+<body>
+
+<div class="mic-modal" id="micModal" role="dialog" aria-modal="true" aria-labelledby="micTitle">
+  <div class="mic-card">
+    <h2 id="micTitle">Microphone access</h2>
+    <p>Waveport needs your microphone to receive acoustic data. Press <b>Allow microphone</b> and accept the device's permission prompt if one appears.</p>
+    <div class="mic-status" id="micStatus">Microphone access has not been checked yet.</div>
+    <div class="row"><button id="grantMicBtn">Allow microphone</button><button class="secondary" id="cancelMicBtn">Cancel</button></div>
+  </div>
+</div>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">acoustic data link</div>
+    <h1>Waveport</h1>
+    <p class="sub">Moves a short message or small file between two devices using audio tones — no Wi-Fi, no Bluetooth, no cable. Sit the devices near each other, turn the volume up, and keep the room quiet.</p>
+  </header>
+
+  <canvas id="scope"></canvas>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="send">Send</div>
+    <div class="tab" data-tab="receive">Receive</div>
+  </div>
+
+  <div class="panel active" id="panel-send">
+    <label>Message</label>
+    <textarea id="msgInput" placeholder="Type a short message..."></textarea>
+    <label>Or pick a file (up to 1 MiB in this version)</label>
+    <input type="file" id="fileInput">
+    <label>Transmission speed</label>
+    <select id="speedInput">
+      <option value="safe">Safe — slower, most tolerant</option>
+      <option value="fast" selected>Fast — balanced</option>
+      <option value="turbo">Turbo — fastest, needs a quiet room</option>
+    </select>
+    <div class="row">
+      <button id="sendBtn">Transmit ▸</button>
+      <button class="secondary" id="clearSend">Clear</button>
+    </div>
+    <div class="bar"><div id="sendProgress"></div></div>
+    <div class="meta" id="sendMeta">Ready.</div>
+    <div class="log" id="sendLog"></div>
+  </div>
+
+  <div class="panel" id="panel-receive">
+    <label>Receiver speed</label>
+    <select id="recvSpeedInput">
+      <option value="safe">Safe</option>
+      <option value="fast" selected>Fast</option>
+      <option value="turbo">Turbo</option>
+    </select>
+    <div class="row">
+      <button id="listenBtn">Start listening ▸</button>
+      <button class="secondary" id="stopBtn" disabled>Stop</button>
+    </div>
+    <div class="bar"><div id="recvProgress"></div></div>
+    <div class="meta" id="recvMeta">Idle — mic not active.</div>
+    <div class="log" id="recvLog"></div>
+    <div class="result" id="recvResult">
+      <label>Received</label>
+      <pre id="recvText"></pre>
+      <div id="recvFileLink" style="margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <footer>
+    <b>How the upgraded link works:</b> Waveport now uses binary framing, CRC-32 integrity checking, an 8-frequency FSK alphabet (3 bits per symbol), a timing preamble, and a single scheduled oscillator instead of one oscillator per bit. That makes larger transfers practical and greatly reduces JavaScript/audio-node overhead. Turbo mode is fastest but needs a quiet room and close devices; Safe mode is the better choice when the signal is noisy.
+  </footer>
+</div>
+
+<script>
+'use strict';
+
+// Waveport X — faster, binary-safe acoustic transport.
+// Protocol: 8-FSK (3 bits/symbol), binary framing, CRC-32, scheduled audio.
+// Speed profiles trade robustness for throughput.
+
+const PROFILES = {
+  safe:  { symbol: 0.090, gap: 0.008, label: 'Safe'  },
+  fast:  { symbol: 0.055, gap: 0.006, label: 'Fast'  },
+  turbo: { symbol: 0.038, gap: 0.004, label: 'Turbo' }
+};
+const FREQS = [900, 1200, 1500, 1800, 2100, 2400, 2700, 3000];
+const SYNC_FREQ = 3500;
+const SYNC_DUR = 0.70;
+const PREAMBLE = 24; // alternating symbols, gives receiver a timing lock
+const MAGIC = [0x57, 0x50]; // "WP"
+const VERSION = 2;
+const MAX_PAYLOAD = 1024 * 1024; // 1 MiB
+const AMP = 0.42;
+
+function log(el, msg, cls){
+  const line = document.createElement('div');
+  if(cls) line.className = cls;
+  line.textContent = msg;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+function u32(n){
+  return new Uint8Array([(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255]);
+}
+function readU32(a, o){
+  return (((a[o]*0x1000000)>>>0) | (a[o+1]<<16) | (a[o+2]<<8) | a[o+3]) >>> 0;
+}
+
+// CRC-32, table generated once.
+const CRC_TABLE = new Uint32Array(256);
+for(let n=0;n<256;n++){
+  let c=n;
+  for(let k=0;k<8;k++) c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);
+  CRC_TABLE[n]=c>>>0;
+}
+function crc32(bytes){
+  let c=0xFFFFFFFF;
+  for(let i=0;i<bytes.length;i++) c=CRC_TABLE[(c^bytes[i])&255]^(c>>>8);
+  return (c^0xFFFFFFFF)>>>0;
+}
+
+function packFrame(payload){
+  // [magic2][version1][flags1][length4][crc4][payload]
+  const out = new Uint8Array(12 + payload.length);
+  out.set(MAGIC,0);
+  out[2]=VERSION;
+  out[3]=0;
+  out.set(u32(payload.length),4);
+  out.set(u32(crc32(payload)),8);
+  out.set(payload,12);
+  return out;
+}
+
+function bytesToSymbols(bytes){
+  // 3 bits per symbol, zero padded.
+  const count=Math.ceil(bytes.length*8/3);
+  const syms=new Uint8Array(count);
+  let bitPos=0;
+  for(let i=0;i<count;i++){
+    let v=0;
+    for(let b=0;b<3;b++){
+      const p=bitPos++;
+      const byte=p>>3, shift=7-(p&7);
+      v=(v<<1)|((byte<bytes.length)?((bytes[byte]>>shift)&1):0);
+    }
+    syms[i]=v;
+  }
+  return syms;
+}
+
+function symbolsToBytes(symbols, byteLen){
+  const out=new Uint8Array(byteLen);
+  let bitPos=0;
+  for(let i=0;i<symbols.length && bitPos<byteLen*8;i++){
+    for(let b=2;b>=0 && bitPos<byteLen*8;b--){
+      const bit=(symbols[i]>>b)&1;
+      const p=bitPos++;
+      out[p>>3]|=bit<<(7-(p&7));
+    }
+  }
+  return out;
+}
+
+function formatBytes(n){
+  if(n<1024) return `${n} B`;
+  if(n<1024*1024) return `${(n/1024).toFixed(1)} KiB`;
+  return `${(n/1048576).toFixed(2)} MiB`;
+}
+function formatTime(sec){
+  if(sec<60) return `${sec.toFixed(1)}s`;
+  const m=Math.floor(sec/60), s=Math.round(sec%60);
+  return `${m}m ${s}s`;
+}
+
+// ---------- oscilloscope ----------
+const scopeCanvas=document.getElementById('scope');
+const scopeCtx=scopeCanvas.getContext('2d');
+function sizeCanvas(){
+  const d=Math.max(1,Math.min(2,devicePixelRatio||1));
+  scopeCanvas.width=Math.floor(scopeCanvas.clientWidth*d);
+  scopeCanvas.height=Math.floor(scopeCanvas.clientHeight*d);
+}
+sizeCanvas();
+addEventListener('resize',sizeCanvas);
+function drawScope(data){
+  const w=scopeCanvas.width,h=scopeCanvas.height;
+  scopeCtx.clearRect(0,0,w,h);
+  scopeCtx.strokeStyle='#5EEAD4';
+  scopeCtx.lineWidth=Math.max(1,devicePixelRatio||1);
+  scopeCtx.beginPath();
+  const step=w/data.length;
+  for(let i=0;i<data.length;i++){
+    const y=(data[i]/255)*h;
+    if(i===0) scopeCtx.moveTo(0,y); else scopeCtx.lineTo(i*step,y);
+  }
+  scopeCtx.stroke();
+}
+function idleScope(){
+  scopeCtx.clearRect(0,0,scopeCanvas.width,scopeCanvas.height);
+  scopeCtx.strokeStyle='#232C38';
+  scopeCtx.lineWidth=1*(devicePixelRatio||1);
+  scopeCtx.beginPath();
+  scopeCtx.moveTo(0,scopeCanvas.height/2);
+  scopeCtx.lineTo(scopeCanvas.width,scopeCanvas.height/2);
+  scopeCtx.stroke();
+}
+idleScope();
+
+// ---------- tabs ----------
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  document.getElementById('panel-'+t.dataset.tab).classList.add('active');
+}));
+
+// ---------- send ----------
+const sendBtn=document.getElementById('sendBtn');
+const sendLog=document.getElementById('sendLog');
+const sendMeta=document.getElementById('sendMeta');
+const sendProgress=document.getElementById('sendProgress');
+const msgInput=document.getElementById('msgInput');
+const fileInput=document.getElementById('fileInput');
+const speedInput=document.getElementById('speedInput');
+document.getElementById('clearSend').onclick=()=>{
+  msgInput.value=''; fileInput.value=''; sendProgress.style.width='0%'; sendMeta.textContent='Ready.';
+};
+
+function fileToBytes(file){ return file.arrayBuffer().then(b=>new Uint8Array(b)); }
+
+function textPayload(text){
+  const body=new TextEncoder().encode(text);
+  // Content type byte: 0=text, 1=file. Text frame is binary too.
+  const out=new Uint8Array(1+body.length);
+  out[0]=0; out.set(body,1);
+  return out;
+}
+async function filePayload(file){
+  const data=new Uint8Array(await file.arrayBuffer());
+  const name=new TextEncoder().encode(file.name);
+  const mime=new TextEncoder().encode(file.type||'application/octet-stream');
+  if(name.length>1023 || mime.length>255) throw new Error('File metadata is too large.');
+  const out=new Uint8Array(1+2+name.length+1+mime.length+data.length);
+  let o=0;
+  out[o++]=1;
+  out[o++]=(name.length>>8)&255; out[o++]=name.length&255;
+  out.set(name,o); o+=name.length;
+  out[o++]=mime.length;
+  out.set(mime,o); o+=mime.length;
+  out.set(data,o);
+  return out;
+}
+
+function buildToneBuffer(ctx, symbols, profile){
+  // One oscillator + one gain node. This is dramatically cheaper than
+  // creating an oscillator for every symbol.
+  const osc=ctx.createOscillator();
+  const gain=ctx.createGain();
+  osc.type='sine';
+  gain.gain.setValueAtTime(0,ctx.currentTime);
+
+  const start=ctx.currentTime+0.08;
+  let t=start;
+  gain.gain.setValueAtTime(AMP, start);
+  for(let i=0;i<symbols.length;i++){
+    osc.frequency.setValueAtTime(FREQS[symbols[i]],t);
+    t += profile.symbol;
+    if(profile.gap>0){
+      gain.gain.setValueAtTime(0,t);
+      gain.gain.setValueAtTime(AMP,t+profile.gap);
+      t += profile.gap;
+    }
+  }
+  osc.stop(t+0.01);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  return {osc,start,end:t};
+}
+
+sendBtn.onclick=async()=>{
+  sendLog.innerHTML='';
+  sendProgress.style.width='0%';
+  let payload;
+  try{
+    if(fileInput.files?.[0]){
+      const f=fileInput.files[0];
+      if(f.size>MAX_PAYLOAD) throw new Error(`File exceeds ${formatBytes(MAX_PAYLOAD)} limit.`);
+      payload=await filePayload(f);
+    }else if(msgInput.value){
+      payload=textPayload(msgInput.value);
+    }else{
+      log(sendLog,'Nothing to send — type a message or choose a file.','err');
+      return;
+    }
+
+    const frame=packFrame(payload);
+    const symbols=bytesToSymbols(frame);
+    const profile=PROFILES[speedInput.value];
+    const duration=SYNC_DUR+0.10+(PREAMBLE+symbols.length)*(profile.symbol+profile.gap);
+    const bits=frame.length*8;
+    const rate=bits/duration;
+
+    sendBtn.disabled=true;
+    sendMeta.textContent=`${formatBytes(payload.length)} payload • ${symbols.length.toLocaleString()} symbols • ~${formatTime(duration)} • ~${rate.toFixed(0)} bit/s`;
+    log(sendLog,`Binary frame: ${formatBytes(frame.length)} including header + CRC.`,'ok');
+    log(sendLog,`Mode: 8-FSK / ${profile.label}. Keep speakers and mic close.`,'ok');
+
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    await ctx.resume();
+
+    // Build a single scheduled oscillator for the entire transfer.
+    const osc=ctx.createOscillator(), gain=ctx.createGain();
+    osc.type='sine';
+    osc.connect(gain); gain.connect(ctx.destination);
+    const start=ctx.currentTime+0.10;
+    let t=start;
+
+    gain.gain.setValueAtTime(0,start);
+    gain.gain.linearRampToValueAtTime(AMP,start+0.015);
+    osc.frequency.setValueAtTime(SYNC_FREQ,start);
+    t+=SYNC_DUR;
+
+    // Preamble: known alternating tones.
+    for(let i=0;i<PREAMBLE;i++){
+      osc.frequency.setValueAtTime(FREQS[i&7],t);
+      t+=profile.symbol+profile.gap;
+    }
+    for(const s of symbols){
+      osc.frequency.setValueAtTime(FREQS[s],t);
+      t+=profile.symbol+profile.gap;
+    }
+    gain.gain.setValueAtTime(AMP,t-0.02);
+    gain.gain.linearRampToValueAtTime(0,t);
+    osc.start(start);
+    osc.stop(t+0.03);
+
+    const total=t-start;
+    const timer=setInterval(()=>{
+      const pct=Math.min(100,((ctx.currentTime-start)/total)*100);
+      sendProgress.style.width=pct+'%';
+      if(pct>=100){
+        clearInterval(timer);
+        sendBtn.disabled=false;
+        sendMeta.textContent='Done — transfer finished.';
+        log(sendLog,'Transmission complete.','ok');
+        ctx.close();
+        idleScope();
+      }
+    },80);
+  }catch(e){
+    sendBtn.disabled=false;
+    log(sendLog,e.message||String(e),'err');
+  }
+};
+
+// ---------- receive ----------
+const listenBtn=document.getElementById('listenBtn');
+const stopBtn=document.getElementById('stopBtn');
+const recvLog=document.getElementById('recvLog');
+const recvMeta=document.getElementById('recvMeta');
+const recvProgress=document.getElementById('recvProgress');
+const recvResult=document.getElementById('recvResult');
+const recvText=document.getElementById('recvText');
+const recvFileLink=document.getElementById('recvFileLink');
+const recvSpeedInput=document.getElementById('recvSpeedInput');
+
+let recvCtx=null,recvStream=null,recvSource=null,recvAnalyser=null,recvRaf=null;
+let receiveRunning=false;
+
+function dominantSymbol(freqData, sr, fft){
+  let best=-Infinity,bestIdx=0;
+  // Search a few bins around each target to reduce sensitivity to FFT-bin drift.
+  const ny=sr/2, n=freqData.length;
+  for(let s=0;s<FREQS.length;s++){
+    const bin=FREQS[s]/ny*(n-1);
+    const c=Math.round(bin);
+    let e=0;
+    for(let d=-2;d<=2;d++){
+      const k=c+d;
+      if(k>=0&&k<n)e+=freqData[k];
+    }
+    if(e>best){best=e;bestIdx=s;}
+  }
+  return {symbol:bestIdx,energy:best};
+}
+function toneEnergy(freqData,freq,sr){
+  const n=freqData.length, ny=sr/2;
+  const c=Math.round(freq/ny*(n-1));
+  let e=0;
+  for(let d=-2;d<=2;d++){
+    const k=c+d;
+    if(k>=0&&k<n)e+=freqData[k];
+  }
+  return e;
+}
+
+function resetReceive(){
+  if(recvRaf)cancelAnimationFrame(recvRaf);
+  if(recvStream)recvStream.getTracks().forEach(t=>t.stop());
+  if(recvCtx)recvCtx.close().catch(()=>{});
+  recvRaf=null;recvStream=null;recvCtx=null;recvSource=null;recvAnalyser=null;
+  receiveRunning=false;
+  listenBtn.disabled=false;stopBtn.disabled=true;
+  recvProgress.style.width='0%';
+  idleScope();
+}
+
+async function requestMicrophone(){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    throw new DOMException('getUserMedia unavailable','NotSupportedError');
+  }
+  return navigator.mediaDevices.getUserMedia({
+    audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}
+  });
+}
+
+function microphoneError(e){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'Microphone API is unavailable here. Use the installed Waveport app or an HTTPS/localhost page.';
+  if(location.protocol==='file:' && (e?.name==='NotAllowedError'||e?.name==='PermissionDeniedError'||e?.name==='NotFoundError')){
+    return "You're opening this file directly (file:// in the address bar). Browsers block or can't remember microphone permission on file:// pages. Serve this file over http://localhost instead — e.g. run \"python3 -m http.server\" in this file's folder and open http://localhost:8000/Waveport_X.html — then try again.";
+  }
+  if(e?.name==='NotAllowedError'||e?.name==='PermissionDeniedError') return 'Microphone permission was blocked. Allow microphone access for Waveport in your browser/app settings, then try again.';
+  if(e?.name==='NotFoundError'||e?.name==='DevicesNotFoundError') return 'No microphone was detected. Connect or enable a microphone and try again.';
+  if(e?.name==='NotReadableError'||e?.name==='TrackStartError') return 'The microphone is already in use or could not be opened. Close other apps using it and try again.';
+  if(e?.name==='SecurityError') return 'Microphone access is blocked by the current security context. Use the installed app or an HTTPS/localhost page.';
+  return `Microphone could not be opened (${e?.name||'unknown error'}).`;
+}
+
+async function startReceive(){
+  recvLog.innerHTML='';
+  recvResult.classList.remove('show');
+  recvFileLink.innerHTML='';
+  try{
+    recvStream=await requestMicrophone();
+    recvCtx=new (window.AudioContext||window.webkitAudioContext)();
+    await recvCtx.resume();
+    recvSource=recvCtx.createMediaStreamSource(recvStream);
+    recvAnalyser=recvCtx.createAnalyser();
+    recvAnalyser.fftSize=2048;
+    recvAnalyser.smoothingTimeConstant=0.08;
+    recvSource.connect(recvAnalyser);
+  }catch(e){
+    log(recvLog,microphoneError(e),'err');
+    recvMeta.textContent='Microphone unavailable.';
+    resetReceive(); return;
+  }
+
+  const profile=PROFILES[recvSpeedInput.value];
+  const freqData=new Uint8Array(recvAnalyser.frequencyBinCount);
+  const timeData=new Uint8Array(recvAnalyser.fftSize);
+
+  let state='sync';
+  let syncStart=0;
+  let symbolStart=0;
+  let symbols=[];
+  let lastSymbolTime=0;
+  let expectedFrameBytes=null;
+  let expectedSymbols=null;
+  let frameBytes=null;
+
+  receiveRunning=true;
+  listenBtn.disabled=true;stopBtn.disabled=false;
+  recvMeta.textContent=`Listening — ${profile.label} mode. Waiting for sync tone...`;
+  log(recvLog,'Microphone active. Play the sender nearby.','ok');
+
+  // FFT detection has a deliberately forgiving sync threshold.
+  function loop(){
+    if(!receiveRunning)return;
+    recvAnalyser.getByteFrequencyData(freqData);
+    recvAnalyser.getByteTimeDomainData(timeData);
+    drawScope(timeData);
+
+    const now=recvCtx.currentTime;
+    const syncE=toneEnergy(freqData,SYNC_FREQ,recvCtx.sampleRate);
+
+    if(state==='sync'){
+      if(syncE>180){
+        if(!syncStart)syncStart=now;
+        if(now-syncStart>=0.35){
+          state='preamble';
+          symbolStart=now+0.08;
+          symbols=[];
+          recvMeta.textContent='Sync locked — reading preamble...';
+          log(recvLog,'Sync detected. Locking symbol timing.','ok');
+        }
+      }else syncStart=0;
+    }else{
+      if(now>=symbolStart){
+        const d=dominantSymbol(freqData,recvCtx.sampleRate,recvAnalyser.fftSize);
+        symbols.push(d.symbol);
+        symbolStart+=profile.symbol+profile.gap;
+
+        if(state==='preamble' && symbols.length>=PREAMBLE){
+          // Discard preamble and begin frame.
+          symbols=[];
+          state='frame';
+          recvMeta.textContent='Timing locked — reading binary frame...';
+          log(recvLog,`Preamble locked. ${profile.label} mode active.`,'ok');
+        }else if(state==='frame'){
+          // Header is 12 bytes = 32 symbols (ceil(96/3)).
+          if(symbols.length>=32 && !expectedFrameBytes){
+            const hdr=symbolsToBytes(symbols.slice(0,32),12);
+            if(hdr[0]!==MAGIC[0]||hdr[1]!==MAGIC[1]||hdr[2]!==VERSION){
+              log(recvLog,'Invalid frame header — listening for the next sync.','warn');
+              state='sync';syncStart=0;symbols=[];recvRaf=requestAnimationFrame(loop);return;
+            }
+            expectedFrameBytes=12+readU32(hdr,4);
+            if(expectedFrameBytes<12||expectedFrameBytes>MAX_PAYLOAD+12){
+              log(recvLog,`Frame length is invalid (${formatBytes(expectedFrameBytes)}).`,'err');
+              state='sync';syncStart=0;symbols=[];expectedFrameBytes=null;recvRaf=requestAnimationFrame(loop);return;
+            }
+            expectedSymbols=Math.ceil(expectedFrameBytes*8/3);
+            recvMeta.textContent=`Receiving ${formatBytes(expectedFrameBytes-12)} payload • ${expectedSymbols.toLocaleString()} symbols`;
+            log(recvLog,`Frame size accepted: ${formatBytes(expectedFrameBytes-12)} payload.`,'ok');
+          }
+          if(expectedSymbols){
+            const pct=Math.min(100,(symbols.length/expectedSymbols)*100);
+            recvProgress.style.width=pct+'%';
+            if(symbols.length>=expectedSymbols){
+              const frame=symbolsToBytes(symbols.slice(0,expectedSymbols),expectedFrameBytes);
+              finishFrame(frame);
+              return;
+            }
+          }
+        }
+      }
+    }
+    recvRaf=requestAnimationFrame(loop);
+  }
+
+  function finishFrame(frame){
+    const len=readU32(frame,4);
+    const expectedCrc=readU32(frame,8);
+    const payload=frame.slice(12,12+len);
+    const actualCrc=crc32(payload);
+    if(actualCrc!==expectedCrc){
+      log(recvLog,'CRC-32 FAILED — data was corrupted. Try Safe mode, closer devices, or less noise.','err');
+      recvMeta.textContent='Transfer failed integrity check.';
+      resetReceive();
+      return;
+    }
+    log(recvLog,'CRC-32 verified — transfer is clean.','ok');
+    renderPayload(payload);
+    recvProgress.style.width='100%';
+    recvMeta.textContent=`Transfer complete — ${formatBytes(payload.length)} received.`;
+    resetReceive();
+  }
+
+  function renderPayload(payload){
+    recvResult.classList.add('show');
+    if(payload[0]===0){
+      recvText.textContent=new TextDecoder().decode(payload.slice(1));
+      recvFileLink.innerHTML='';
+    }else if(payload[0]===1){
+      let o=1;
+      const nameLen=(payload[o++]<<8)|payload[o++];
+      const name=new TextDecoder().decode(payload.slice(o,o+nameLen));o+=nameLen;
+      const mimeLen=payload[o++];
+      const mime=new TextDecoder().decode(payload.slice(o,o+mimeLen));o+=mimeLen;
+      const data=payload.slice(o);
+      recvText.textContent=`File received: ${name} • ${mime} • ${formatBytes(data.length)}`;
+      const blob=new Blob([data],{type:mime||'application/octet-stream'});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');
+      link.href=url;link.download=name;link.textContent=`Download ${name}`;
+      recvFileLink.appendChild(link);
+    }else{
+      recvText.textContent=new TextDecoder().decode(payload);
+    }
+  }
+
+  loop();
+}
+
+const micModal=document.getElementById('micModal');
+const micStatus=document.getElementById('micStatus');
+const grantMicBtn=document.getElementById('grantMicBtn');
+const cancelMicBtn=document.getElementById('cancelMicBtn');
+let micStartRequested=false;
+
+function showMicModal(){
+  if(location.protocol==='file:'){
+    micStatus.className='mic-status err';
+    micStatus.textContent="This page is open as a local file (file://). Microphone access will likely be blocked. Serve it over http://localhost instead — e.g. run \"python3 -m http.server\" in the file's folder, then open http://localhost:8000/Waveport_X.html.";
+  }else{
+    micStatus.className='mic-status';
+    micStatus.textContent='Click “Allow microphone” to request access.';
+  }
+  micModal.classList.add('show');
+  setTimeout(()=>grantMicBtn.focus(),0);
+}
+function hideMicModal(){micModal.classList.remove('show');}
+
+listenBtn.onclick=()=>{micStartRequested=true;showMicModal();};
+grantMicBtn.onclick=async()=>{
+  grantMicBtn.disabled=true;
+  micStatus.className='mic-status';
+  micStatus.textContent='Requesting microphone permission…';
+  try{
+    const testStream=await requestMicrophone();
+    testStream.getTracks().forEach(t=>t.stop());
+    micStatus.className='mic-status ok';
+    micStatus.textContent='Microphone permission granted. Starting receiver…';
+    hideMicModal();
+    if(micStartRequested) await startReceive();
+  }catch(e){
+    micStatus.className='mic-status err';
+    micStatus.textContent=microphoneError(e);
+    log(recvLog,microphoneError(e),'err');
+  }finally{grantMicBtn.disabled=false;}
+};
+cancelMicBtn.onclick=()=>{micStartRequested=false;hideMicModal();};
+
+stopBtn.onclick=()=>{
+  log(recvLog,'Stopped by user.','warn');
+  resetReceive();
+};
+</script>
+</body>
+</html>
